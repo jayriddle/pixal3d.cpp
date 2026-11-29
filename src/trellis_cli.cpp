@@ -712,6 +712,15 @@ int trellis_run(const trellis::TrellisParams& cfg) {
     auto noise = [&](size_t n){ vector<float> v(n); for (auto& x : v) x = randn(rng); return v; };
     double t0 = now();
 
+    // --bg-full-frame only changes the written cutout. 3D generation still consumes
+    // the square bbox crop. --bg-only never reaches that stage, so skip the crop.
+    const bool want_full = cfg.bg_full_frame && (cfg.dump_bg || cfg.bg_only);
+    const bool want_square = !(cfg.bg_only && want_full);
+    if (cfg.bg_full_frame && !want_full) {
+        fprintf(stderr, "[trellis] --bg-full-frame applies to the cutout written by "
+                        "--bg-only or --dump-bg; ignoring it\n");
+    }
+
     bool birefnet = cfg.birefnet == 1;
     if (cfg.birefnet < 0) {
         // Auto bg-removal. A pre-matted image keeps its own alpha (threshold path uses it
@@ -730,20 +739,30 @@ int trellis_run(const trellis::TrellisParams& cfg) {
     }
     vector<float> chw, chw1024;
     std::vector<unsigned char> cutout; int cut_sz = 0;   // the bg-removal result (for --dump-bg / --bg-only)
+    std::vector<unsigned char> full_frame;
+    int full_w = 0, full_h = 0;
     if (birefnet) {
         printf("[1/6] preprocess %s (BiRefNet bg removal, %s)\n", img.c_str(), cascade ? "1024 cascade" : "512");
         // Full BiRefNet (Swin-L backbone + deformable-conv decoder) runs on the GPU. Cutout computed
         // once, normalized for 512 and 1024.
         trellis::Model bm = trellis::Model::load(M + "/birefnet.gguf", gpu);
-        cutout = trellis::birefnet_cutout(img, bm, gpu < 0 ? 0 : gpu, cut_sz);
+        const bool ok = trellis::background_cutouts(
+            img, true, &bm, gpu < 0 ? 0 : gpu,
+            want_square, cutout, cut_sz, want_full, full_frame, full_w, full_h);
         bm.free();
-        if (cutout.empty()) return 1;
-        chw = trellis::normalize_cutout(cutout, cut_sz, 512);
-        if (cascade) chw1024 = trellis::normalize_cutout(cutout, cut_sz, 1024);
+        if (!ok) return 1;
     } else {
         printf("[1/6] preprocess %s (%s)\n", img.c_str(), cascade ? "1024 cascade" : "512");
-        cutout = trellis::threshold_cutout(img, cut_sz);
-        if (cutout.empty()) return 1;
+        if (!trellis::background_cutouts(
+                img, false, nullptr, 0,
+                want_square, cutout, cut_sz, want_full, full_frame, full_w, full_h))
+            return 1;
+    }
+    if (want_square && (cutout.empty() || cut_sz <= 0)) return 1;
+    if (want_full && (full_frame.empty() || full_w <= 0 || full_h <= 0 ||
+                      full_frame.size() != (size_t)full_w * (size_t)full_h * 4))
+        return 1;
+    if (want_square) {
         chw = trellis::normalize_cutout(cutout, cut_sz, 512);
         if (cascade) chw1024 = trellis::normalize_cutout(cutout, cut_sz, 1024);
     }
@@ -751,9 +770,16 @@ int trellis_run(const trellis::TrellisParams& cfg) {
     // --dump-bg: write the bg-removal cutout next to the output; --bg-only: stop here.
     if (cfg.dump_bg || cfg.bg_only) {
         const std::string cut_png = outglb.substr(0, outglb.find_last_of('.')) + "_cutout.png";
-        const int cut_channels = cut_sz > 0 && cutout.size() == (size_t)cut_sz * cut_sz * 4 ? 4 : 3;
-        if (cut_sz > 0 && stbi_write_png(cut_png.c_str(), cut_sz, cut_sz, cut_channels,
-                                        cutout.data(), cut_sz*cut_channels))
+        bool wrote = false;
+        if (want_full) {
+            wrote = full_w > 0 && full_h > 0 &&
+                    stbi_write_png(cut_png.c_str(), full_w, full_h, 4, full_frame.data(), full_w * 4) != 0;
+        } else {
+            const int cut_channels = cut_sz > 0 && cutout.size() == (size_t)cut_sz * cut_sz * 4 ? 4 : 3;
+            wrote = cut_sz > 0 && stbi_write_png(cut_png.c_str(), cut_sz, cut_sz, cut_channels,
+                                                cutout.data(), cut_sz*cut_channels) != 0;
+        }
+        if (wrote)
             printf("      bg-removal cutout -> %s\n", cut_png.c_str());
         else
             fprintf(stderr, "      [warn] could not write bg-removal cutout to %s\n", cut_png.c_str());
