@@ -103,6 +103,12 @@ void print_usage(const char* argv0, bool server) {
         "                          exit (skips remesh/decimate/UV/bake/GLB) -- for external\n"
         "                          post-processing pipelines\n"
         "      --bg-only           background removal only: write the cutout and skip the rest\n"
+        "      --bg-full-frame     with --bg-only or --dump-bg, write that cutout at the input's\n"
+        "                          exact width and height (no bbox crop, no square resize).\n"
+        "                          RGB is copied unchanged; alpha is the matte on the original\n"
+        "                          pixels. One RGBA PNG, no separate mask. Default --bg-only\n"
+        "                          stays the square cropped cutout, and 3D generation still\n"
+        "                          uses that crop.\n"
         "      --f32               f32 sparse-conv compute\n"
         "      --no-fa             disable FlashAttention\n"
         "      --profile           time one forward of every flow DiT node by node and print\n"
@@ -193,6 +199,7 @@ bool parse_args(int argc, char** argv, TrellisParams& p) {
                                                          : (std::strcmp(v,"on")==0 || std::strcmp(v,"1")==0 || std::strcmp(v,"true")==0) ? 1 : -1; }
         else if (a == "--dump-bg")              { p.dump_bg = true; }
         else if (a == "--bg-only")              { p.bg_only = true; p.dump_bg = true; }
+        else if (a == "--bg-full-frame")        { p.bg_full_frame = true; }
         else if (a == "--f32")                  { p.f32 = true; }
         else if (a == "--no-fa")                { p.no_fa = true; }
         else if (a == "--profile")              { p.profile = true; }

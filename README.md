@@ -124,6 +124,8 @@ The most useful ones:
 |------|--------|
 | `--res 512\|1024\|1536` | geometry resolution (512 = light path, no cascade) |
 | `--bg-removal threshold\|birefnet` | default **auto**: pre-matted images keep their alpha, otherwise the BiRefNet matte (~13s on GPU). The plain white-bg keyer cuts specular highlights out of the alpha — the flow then generates holes there — so it is opt-in only |
+| `--bg-only` | background removal only: write `<out>_cutout.png` and skip 3D. The cutout is a square bounding-box crop (10% margin) with premultiplied RGB |
+| `--bg-full-frame` | with `--bg-only` or `--dump-bg`, write that cutout at the input's exact width and height. RGB is copied unchanged and alpha is the matte in source pixel positions — no bbox crop and no square resize, and no separate mask PNG. Default `--bg-only` is unchanged. 3D generation still uses the square crop |
 | `--no-texture` | geometry only |
 | `--decim GRID` | legacy cluster-grid decimation (default: quadric simplify to 300K faces @1024 / 150K @512; `0` = keep the full-res mesh) |
 | `--atlas PX` | UV atlas size (default 2048 @1024 / 1024 @512) |
@@ -249,8 +251,15 @@ with the camera contract:
 
 - **Alpha, not a matte step.** `--views` refuses a frame whose alpha is fully opaque. Matte the
   images yourself and **keep the framing**: `transforms.json` describes the framing as given, so do
-  not re-crop to the object's bounding box afterwards (`--bg-only` does exactly that and is
-  therefore not usable to prepare multiview input).
+  not re-crop to the object's bounding box afterwards. Plain `--bg-only` writes a square bbox crop
+  and is not usable to prepare multiview input. `--bg-only --bg-full-frame` writes one RGBA PNG at
+  the input's exact width and height (RGB unchanged, alpha from the same matte, no separate mask)
+  so aligned views stay on their original canvas:
+
+  ```
+  trellis-cli view.png view.glb --bg-only --bg-full-frame --bg-removal birefnet --models MODELS
+  # -> view_cutout.png, same pixel size as view.png
+  ```
 - **Scale and centring.** At the shipped rig (FOV 20°, camera distance 3.119) the `[-0.5, 0.5]³`
   world cube covers ≈91 % of the frame, so size the object to ~85 % of the frame height, use the
   *same* scale factor for all four views, and centre it. Pixal3D's own
