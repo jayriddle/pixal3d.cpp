@@ -416,6 +416,12 @@ add_executable(trellis-test-preprocess src/test_preprocess.cpp)
 target_link_libraries(trellis-test-preprocess PRIVATE trellis_core)
 set_target_properties(trellis-test-preprocess PROPERTIES BUILD_RPATH "${GGML_RPATH}")
 
+# Weightless --bg-full-frame contract: a non-square input keeps its canvas and
+# the matte stays on the subject's pixels. Also the checker for tests/bg_full_frame_cli.sh.
+add_executable(trellis-test-bg-full-frame src/test_bg_full_frame.cpp)
+target_link_libraries(trellis-test-bg-full-frame PRIVATE trellis_core)
+set_target_properties(trellis-test-bg-full-frame PROPERTIES BUILD_RPATH "${GGML_RPATH}")
+
 # SV 入力経路（gauge カメラ + pre-matted RGBA クロップ）の契約テスト。外部ファイル不要。
 add_executable(trellis-test-sv-input src/test_sv_input.cpp)
 target_link_libraries(trellis-test-sv-input PRIVATE trellis_core)

@@ -794,6 +794,22 @@ int trellis_run(const trellis::TrellisParams& cfg) {
     cutout_bank.resize(input_images.size());
     cut_sz_bank.assign(input_images.size(), 0);
 
+    // --bg-full-frame only changes the written cutout. 3D generation still consumes
+    // the square bbox crop. --bg-only never reaches that stage, so skip the crop.
+    const bool want_full = cfg.bg_full_frame && (cfg.dump_bg || cfg.bg_only);
+    const bool want_square = !(cfg.bg_only && want_full);
+    if (cfg.bg_full_frame && !want_full) {
+        fprintf(stderr, "[trellis] --bg-full-frame applies to the cutout written by "
+                        "--bg-only or --dump-bg; ignoring it\n");
+    }
+    vector<vector<unsigned char>> full_bank;
+    vector<int> full_w_bank, full_h_bank;
+    if (want_full) {
+        full_bank.resize(input_images.size());
+        full_w_bank.assign(input_images.size(), 0);
+        full_h_bank.assign(input_images.size(), 0);
+    }
+
     // Decide matting independently per input. In auto mode an existing alpha is
     // preserved; otherwise BiRefNet is preferred when the model exists.
     vector<uint8_t> use_biref(input_images.size(), 0);
@@ -826,18 +842,30 @@ int trellis_run(const trellis::TrellisParams& cfg) {
                v + 1, input_images.size(), img.c_str(),
                use_biref[v] ? "BiRefNet bg removal" : "alpha/threshold matte",
                cascade ? "1024 cascade" : "512");
-        if (use_biref[v]) {
-            cutout_bank[v] = trellis::birefnet_cutout(img, bm, gpu < 0 ? 0 : gpu, cut_sz_bank[v]);
-        } else {
-            cutout_bank[v] = trellis::threshold_cutout(img, cut_sz_bank[v]);
-        }
-        if (cutout_bank[v].empty()) {
+        std::vector<unsigned char> square, full;
+        int sz = 0, fw = 0, fh = 0;
+        const bool ok = trellis::background_cutouts(
+            img, use_biref[v] != 0, use_biref[v] ? &bm : nullptr, gpu < 0 ? 0 : gpu,
+            want_square, square, sz, want_full, full, fw, fh);
+        const bool square_bad = want_square && (square.empty() || sz <= 0);
+        const bool full_bad = want_full && (full.empty() || fw <= 0 || fh <= 0 ||
+                                            full.size() != (size_t)fw * (size_t)fh * 4);
+        if (!ok || square_bad || full_bad) {
             if (need_biref) bm.free();
             fprintf(stderr, "[trellis] preprocessing failed for view%zu: %s\n", v, img.c_str());
             return 1;
         }
-        chw_bank[v] = trellis::normalize_cutout(cutout_bank[v], cut_sz_bank[v], 512);
-        if (cascade) chw1024_bank[v] = trellis::normalize_cutout(cutout_bank[v], cut_sz_bank[v], 1024);
+        if (want_square) {
+            cutout_bank[v] = std::move(square);
+            cut_sz_bank[v] = sz;
+            chw_bank[v] = trellis::normalize_cutout(cutout_bank[v], cut_sz_bank[v], 512);
+            if (cascade) chw1024_bank[v] = trellis::normalize_cutout(cutout_bank[v], cut_sz_bank[v], 1024);
+        }
+        if (want_full) {
+            full_bank[v] = std::move(full);
+            full_w_bank[v] = fw;
+            full_h_bank[v] = fh;
+        }
     }
     if (need_biref) bm.free();
 
@@ -848,10 +876,18 @@ int trellis_run(const trellis::TrellisParams& cfg) {
             const std::string cut_png = t2mv
                 ? stem + "_cutout_view" + (v < 10 ? "0" : "") + std::to_string(v) + ".png"
                 : stem + "_cutout.png";
-            const int sz = cut_sz_bank[v];
-            const int cut_channels = sz > 0 && cutout_bank[v].size() == (size_t)sz * sz * 4 ? 4 : 3;
-            if (sz > 0 && stbi_write_png(cut_png.c_str(), sz, sz, cut_channels,
-                                         cutout_bank[v].data(), sz * cut_channels))
+            bool wrote = false;
+            if (want_full) {
+                const int w = full_w_bank[v], h = full_h_bank[v];
+                wrote = w > 0 && h > 0 &&
+                        stbi_write_png(cut_png.c_str(), w, h, 4, full_bank[v].data(), w * 4) != 0;
+            } else {
+                const int sz = cut_sz_bank[v];
+                const int cut_channels = sz > 0 && cutout_bank[v].size() == (size_t)sz * sz * 4 ? 4 : 3;
+                wrote = sz > 0 && stbi_write_png(cut_png.c_str(), sz, sz, cut_channels,
+                                                 cutout_bank[v].data(), sz * cut_channels) != 0;
+            }
+            if (wrote)
                 printf("      bg-removal cutout -> %s\n", cut_png.c_str());
             else
                 fprintf(stderr, "      [warn] could not write bg-removal cutout to %s\n", cut_png.c_str());

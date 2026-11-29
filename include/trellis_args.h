@@ -101,6 +101,9 @@ struct TrellisParams {
     bool voxply = false;        // dump out/myvox.ply              (debug)
     bool dump_slat = false;     // dump /tmp/hr_slat.bin           (debug)
     bool dump_bg = false;       // also write the bg-removal cutout as <out>_cutout.png
+    bool bg_full_frame = false; // with --bg-only / --dump-bg, write that cutout at the
+                                // input's exact size (RGB unchanged, alpha = matte).
+                                // Does not change the square crop used for 3D generation.
     std::string dump_post;      // write the raw decoded mesh + sparse PBR volume to this
                                 // path and exit (skips remesh/decimate/UV/bake/GLB) --
                                 // machine-readable output for external post-processing
