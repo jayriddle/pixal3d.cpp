@@ -120,6 +120,8 @@ The most useful ones:
 |------|--------|
 | `--res 512\|1024\|1536` | geometry resolution (512 = light path, no cascade) |
 | `--bg-removal threshold\|birefnet` | default **auto**: pre-matted images keep their alpha, otherwise the BiRefNet matte (~13s on GPU). The plain white-bg keyer cuts specular highlights out of the alpha — the flow then generates holes there — so it is opt-in only |
+| `--bg-only` | background removal only: write `<out>_cutout.png` and skip 3D. The cutout is a square bounding-box crop (10% margin) with premultiplied RGB |
+| `--bg-full-frame` | with `--bg-only` or `--dump-bg`, write that cutout at the input's exact width and height. RGB is copied unchanged and alpha is the matte in source pixel positions — no bbox crop and no square resize, and no separate mask PNG. Default `--bg-only` is unchanged. 3D generation still uses the square crop |
 | `--no-texture` | geometry only |
 | `--decim GRID` | legacy cluster-grid decimation. Default is quadric simplify (`--faces`); `0` = keep the full-res mesh. `--faces` is ignored when this is set |
 | `--faces N` | quadric (QEM) face target before the UV bake (default **250000** for Pixal `--views` / `--sv-image`; **300000** on the TRELLIS.2 cascade, **150000** at `--res 512`) |
@@ -192,6 +194,16 @@ the browser app synthesizes (`web/real_e2e/calibration.js`). Anything else — t
 a missing `--mesh-scale`, `--num-views` other than 4 — is rejected rather than guessed. A present
 but malformed `transforms.json` is still an error; the rig is used only when the file is absent.
 With `transforms.json` present, `--mesh-scale` overrides the value inside it.
+
+`--views` does no matting. Plain `--bg-only` writes a square bounding-box crop, which changes
+the framing and is not usable to prepare aligned multiview input. `--bg-only --bg-full-frame`
+writes one RGBA PNG at the input's exact width and height (RGB unchanged, alpha from the same
+matte, no separate mask) so the four views stay on their original canvas:
+
+```
+trellis-cli view.png view.glb --bg-only --bg-full-frame --bg-removal birefnet --models MODELS
+# -> view_cutout.png, same pixel size as view.png
+```
 
 `--pixal3d-weights sv|mv` picks the flow-weight family (default `mv`). The official Pixal3D
 release has a single-view and a multiview checkpoint for each of the four flow stages; this repo
